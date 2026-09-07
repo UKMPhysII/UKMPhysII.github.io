@@ -377,7 +377,7 @@ const events = [
   { num:"I",                 year:1972, dates:null,               city:"Liège",        country:"Belgium",        organizers:"Gabriel Hamoir",                                                                 lat:50.6326, lng:5.5797,  minutes:null },
 ];
 
-// Populate country dropdown
+// Country dropdown
 const countries = [...new Set(events.map(e => e.country))].filter(c => c !== 'Virtual').sort();
 const sel = document.getElementById('country-filter');
 countries.forEach(c => {
@@ -391,8 +391,23 @@ const map = new maplibregl.Map({
   container: 'map',
   style: 'https://tiles.openfreemap.org/styles/positron',
   center: [12, 50],
-  zoom: 4
+  zoom: 4,
+  attributionControl: false
 });
+const attribution = new maplibregl.AttributionControl({ compact: true });
+map.addControl(attribution, 'bottom-right');
+
+const attribEl = document.querySelector('#map .maplibregl-ctrl-attrib');
+if (attribEl) {
+  const collapseOnce = new MutationObserver(() => {
+    if (attribEl.classList.contains('maplibregl-compact-show')) {
+      attribEl.classList.remove('maplibregl-compact-show');
+      collapseOnce.disconnect();
+    }
+  });
+  collapseOnce.observe(attribEl, { attributes: true, attributeFilter: ['class'] });
+}
+
 map.addControl(new maplibregl.NavigationControl(), 'top-left');
 
 let activeMarkers = [];
@@ -553,7 +568,11 @@ function zoomToCountry() {
   const bounds = new maplibregl.LngLatBounds();
   pts.forEach(e => bounds.extend([e.lng, e.lat]));
 
-  map.fitBounds(bounds, { padding: 60, maxZoom: 9, duration: 800 });
+  map.fitBounds(bounds, {
+    padding: { top: 60, bottom: 15, left: 60, right: 60 },
+    maxZoom: 9,
+    duration: 800
+  });
 }
 
 document.getElementById('year-from').addEventListener('change', render);
