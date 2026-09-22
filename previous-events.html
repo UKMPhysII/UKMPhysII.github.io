@@ -6,7 +6,7 @@
   <title>ESMR – Conference Map</title>
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <link rel="stylesheet" href="css/master.css">
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/maplibre-gl/4.7.1/maplibre-gl.css">
   <style>
     html, body { height: 100%; overflow: hidden; }
 
@@ -163,8 +163,8 @@
 
     .event-info a { font-size: 0.72rem; color: #0f75bc; }
 
-    /* Leaflet popup */
-    .leaflet-popup-content-wrapper {
+    /* MapLibre popup */
+    .maplibregl-popup-content {
       border-radius: 4px;
       border-top: 3px solid #0f75bc;
       font-family: 'Open Sans', Helvetica, sans-serif;
@@ -319,7 +319,7 @@
 
 </div>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/maplibre-gl/4.7.1/maplibre-gl.js"></script>
 <script>
 const events = [
   { num:"LII",               year:2025, dates:"Sep 20 – 24",      city:"Amsterdam",    country:"Netherlands",    organizers:"Josine de Winter, Diederik Kuster and Coen Ottenheijm",                          lat:52.3676, lng:4.9041,  minutes:"minutes/minutes25.pdf" },
@@ -377,7 +377,7 @@ const events = [
   { num:"I",                 year:1972, dates:null,               city:"Liège",        country:"Belgium",        organizers:"Gabriel Hamoir",                                                                 lat:50.6326, lng:5.5797,  minutes:null },
 ];
 
-// Populate country dropdown
+// Country dropdown
 const countries = [...new Set(events.map(e => e.country))].filter(c => c !== 'Virtual').sort();
 const sel = document.getElementById('country-filter');
 countries.forEach(c => {
@@ -387,10 +387,28 @@ countries.forEach(c => {
 });
 
 // Init map
-const map = L.map('map').setView([50, 12], 4);
-L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {
-  attribution: '© OpenStreetMap contributors © CARTO', maxZoom: 18
-}).addTo(map);
+const map = new maplibregl.Map({
+  container: 'map',
+  style: 'https://tiles.openfreemap.org/styles/positron',
+  center: [12, 50],
+  zoom: 4,
+  attributionControl: false
+});
+const attribution = new maplibregl.AttributionControl({ compact: true });
+map.addControl(attribution, 'bottom-right');
+
+const attribEl = document.querySelector('#map .maplibregl-ctrl-attrib');
+if (attribEl) {
+  const collapseOnce = new MutationObserver(() => {
+    if (attribEl.classList.contains('maplibregl-compact-show')) {
+      attribEl.classList.remove('maplibregl-compact-show');
+      collapseOnce.disconnect();
+    }
+  });
+  collapseOnce.observe(attribEl, { attributes: true, attributeFilter: ['class'] });
+}
+
+map.addControl(new maplibregl.NavigationControl(), 'top-left');
 
 let activeMarkers = [];
 let activeListItem = null;
@@ -439,7 +457,7 @@ function markerSize(count) {
 }
 
 function render() {
-  activeMarkers.forEach(m => map.removeLayer(m));
+  activeMarkers.forEach(m => m.remove());
   activeMarkers = [];
 
   const f = getFilters();
@@ -456,21 +474,22 @@ function render() {
   Object.values(cityGroups).forEach(group => {
     const count = group.events.length;
     const size = markerSize(count);
-    const icon = L.divIcon({
-      className: '',
-      html: count > 1
-        ? `<div class="cluster-marker" style="width:${size}px;height:${size}px">${count}</div>`
-        : `<div class="single-marker" style="width:${size}px;height:${size}px"></div>`,
-      iconSize: [size, size],
-      iconAnchor: [size / 2, size / 2],
-      popupAnchor: [0, -(size / 2 + 4)]
-    });
 
-    const marker = L.marker([group.lat, group.lng], { icon })
-      .bindPopup(buildPopupHTML(group.events), { maxWidth: 290 })
+    const el = document.createElement('div');
+    el.className = count > 1 ? 'cluster-marker' : 'single-marker';
+    el.style.width = size + 'px';
+    el.style.height = size + 'px';
+    if (count > 1) el.textContent = count;
+
+    const popup = new maplibregl.Popup({ maxWidth: '290px', offset: size / 2 + 4 })
+      .setHTML(buildPopupHTML(group.events));
+
+    const marker = new maplibregl.Marker({ element: el })
+      .setLngLat([group.lng, group.lat])
+      .setPopup(popup)
       .addTo(map);
 
-    marker.on('popupopen', () => {
+    popup.on('open', () => {
       const firstNum = group.events[0].num;
       document.querySelectorAll('.event-item').forEach(item => {
         item.classList.remove('active');
@@ -512,10 +531,10 @@ function buildList(f) {
     if (e.lat !== null) {
       item.addEventListener('click', () => {
         activeMarkers.forEach(m => {
-          const ll = m.getLatLng();
+          const ll = m.getLngLat();
           if (Math.abs(ll.lat - e.lat) < 0.02 && Math.abs(ll.lng - e.lng) < 0.02) {
-            map.setView(ll, 7, { animate: true });
-            m.openPopup();
+            map.flyTo({ center: [ll.lng, ll.lat], zoom: 7 });
+            if (!m.getPopup().isOpen()) m.togglePopup();
           }
         });
         if (activeListItem) activeListItem.classList.remove('active');
@@ -531,18 +550,47 @@ function buildList(f) {
     `Showing ${allFiltered.length} of ${events.length} events`;
 }
 
+function zoomToCountry() {
+  const country = document.getElementById('country-filter').value;
+
+  const pts = country
+    ? events.filter(e => e.lat !== null && e.country === country)
+    : events.filter(e => e.lat !== null);
+
+  if (pts.length === 0) return;
+
+  if (pts.length === 1) {
+    // Single city: center on it but stay zoomed out enough to show country context
+    map.flyTo({ center: [pts[0].lng, pts[0].lat], zoom: 6, duration: 800 });
+    return;
+  }
+
+  const bounds = new maplibregl.LngLatBounds();
+  pts.forEach(e => bounds.extend([e.lng, e.lat]));
+
+  map.fitBounds(bounds, {
+    padding: { top: 60, bottom: 15, left: 60, right: 60 },
+    maxZoom: 9,
+    duration: 800
+  });
+}
+
 document.getElementById('year-from').addEventListener('change', render);
 document.getElementById('year-to').addEventListener('change', render);
-document.getElementById('country-filter').addEventListener('change', render);
+document.getElementById('country-filter').addEventListener('change', () => {
+  render();
+  zoomToCountry();
+});
 document.getElementById('reset-btn').addEventListener('click', () => {
   document.getElementById('year-from').value = 1972;
   document.getElementById('year-to').value   = 2025;
   document.getElementById('country-filter').value = '';
-  map.setView([50, 12], 4);
   render();
+  zoomToCountry();
 });
 
 render();
+zoomToCountry();
 </script>
 </body>
 </html>
